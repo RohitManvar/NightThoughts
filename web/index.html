@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Night Thoughts: say it, save it, sleep</title>
+<meta name="description" content="An Android app that records what is keeping you up and writes it down on the phone, with no internet. Try it in the browser.">
+<meta property="og:title" content="Night Thoughts">
+<meta property="og:description" content="Say what is keeping you up. It is written down on your phone, offline.">
+<meta property="og:image" content="https://rohitmanvar.github.io/NightThoughts/preview.png">
+<meta name="theme-color" content="#12111C">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<style>
+  @font-face { font-family: Newsreader_400Regular; src: url(fonts/Newsreader_400Regular.ttf); font-display: swap }
+  @font-face { font-family: Newsreader_400Regular_Italic; src: url(fonts/Newsreader_400Regular_Italic.ttf); font-display: swap }
+  @font-face { font-family: Newsreader_500Medium; src: url(fonts/Newsreader_500Medium.ttf); font-display: swap }
+  @font-face { font-family: MaterialCommunityIcons; src: url(fonts/MaterialCommunityIcons.ttf) }
+  * { box-sizing: border-box }
+  body { margin: 0; background: #0C0B14; color: #EDE8DF; font: 16px/1.6 system-ui, sans-serif }
+  main { display: grid; grid-template-columns: minmax(0, 26rem) auto; gap: 6rem; justify-content: center; align-items: center; min-height: 100vh; padding: 2rem }
+  h1 { font: 400 3.4rem/1.05 Newsreader_400Regular, Georgia, serif; letter-spacing: -.02em; margin: 0 0 1.25rem; text-wrap: balance }
+  p { margin: 0 0 1.25rem; color: #B7B2C6 }
+  .note { font-size: .875rem; color: #A29DB3 }
+  a { color: #F2DDB2; text-underline-offset: .2em }
+  a:focus-visible { outline: 2px solid #F2DDB2; outline-offset: 3px }
+  .phone { width: 392px; height: min(820px, calc(100vh - 4rem)); border-radius: 44px; border: 9px solid #24222F; overflow: hidden; background: #12111C }
+  #root { display: flex; width: 100%; height: 100% }
+  #root input, #root textarea { outline: none }
+  @media (max-width: 900px) {
+    /* On a phone the demo is simply the app, with a note about what it is. */
+    main { display: flex; flex-direction: column; gap: 0; padding: 0; height: 100dvh; min-height: 0; align-items: stretch }
+    .about > :not(.note) { display: none }
+    .about .note { margin: 0; padding: .5rem 1rem; text-align: center; font-size: .8125rem }
+    .note span { display: none }
+    .phone { width: 100%; height: auto; flex: 1; min-height: 0; border: 0; border-radius: 0 }
+  }
+</style>
+</head>
+<body>
+<main>
+  <div class="about">
+    <h1>Say it out loud. Then go to sleep.</h1>
+    <p>Night Thoughts records whatever is keeping you up and writes it down on the phone itself. It has no account, no server and no internet permission.</p>
+    <p><a href="https://github.com/RohitManvar/NightThoughts">See the code on GitHub</a></p>
+    <p class="note">Demo with sample thoughts, no microphone.<span> The Android app transcribes your real voice with Whisper.</span></p>
+  </div>
+  <div class="phone"><div id="root"></div></div>
+</main>
+<script src="app.js"></script>
+</body>
+</html>

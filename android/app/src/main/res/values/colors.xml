@@ -1,0 +1,5 @@
+<resources>
+    <!-- Matches the night palette in src/theme.ts, so launching never flashes white in a dark room. -->
+    <color name="night">#12111C</color>
+    <color name="moon">#F2DDB2</color>
+</resources>

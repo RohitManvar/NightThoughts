@@ -1,5 +1,6 @@
+/** 75.4 -> "1:15" */
 export function formatDuration(seconds: number): string {
-  const m = Math.floor(seconds / 60).toString().padStart(2, '0');
-  const s = (seconds % 60).toString().padStart(2, '0');
-  return `${m}:${s}`;
+  const total = Math.max(0, Math.floor(seconds));
+  const s = (total % 60).toString().padStart(2, '0');
+  return `${Math.floor(total / 60)}:${s}`;
 }

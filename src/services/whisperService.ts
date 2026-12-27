@@ -1,6 +1,10 @@
 import { Platform } from 'react-native';
 import { initWhisper } from 'whisper.rn';
 import RNFS from 'react-native-fs';
+import { getSetting } from '../database/db';
+import { cleanTranscript } from '../utils/cleanTranscript';
+import { LANGUAGE_KEY } from './languages';
+import { decodeForWhisper } from './nativeBridge';
 
 interface TranscribeResult {
   text: string;
@@ -25,7 +29,12 @@ function getContext(): Promise<WhisperContext> {
         const localPath = `${RNFS.DocumentDirectoryPath}/${MODEL_FILE}`;
         const exists = await RNFS.exists(localPath);
         if (!exists) {
-          await RNFS.copyFileAssets(MODEL_FILE, localPath);
+          // Copy under another name first, so an interrupted copy is never
+          // mistaken for the finished model.
+          const partial = `${localPath}.partial`;
+          await RNFS.unlink(partial).catch(() => {});
+          await RNFS.copyFileAssets(MODEL_FILE, partial);
+          await RNFS.moveFile(partial, localPath);
         }
         return initWhisper({ filePath: localPath });
       }
@@ -45,23 +54,19 @@ export async function transcribeAudio(
   audioPath: string,
 ): Promise<TranscribeResult> {
   const ctx = await getContext();
+  const language = (await getSetting(LANGUAGE_KEY)) ?? 'auto';
 
-  const { promise } = ctx.transcribe(audioPath, {
-    language: 'auto',
-  });
-
-  const result = await promise;
-
-  const text = result.segments
-    .map((s: { text: string }) => s.text.trim())
-    .join(' ')
-    .trim();
-
-  const detected = (result as any).language;
-  return {
-    text,
-    // 'auto' is the request mode, not a real result — treat a missing or
-    // unresolved language as 'unknown' so the UI can suppress the lang tag.
-    language: detected && detected !== 'auto' ? detected : 'unknown',
-  };
+  // whisper.rn only reads 16 kHz mono WAV, so decode the .m4a first.
+  const wavPath = await decodeForWhisper(audioPath);
+  try {
+    const { promise } = ctx.transcribe(wavPath, { language });
+    const { segments } = await promise;
+    return {
+      text: cleanTranscript(segments.map(s => s.text.trim()).join(' ')),
+      // This version of whisper.rn doesn't report which language it detected.
+      language: language === 'auto' ? 'unknown' : language,
+    };
+  } finally {
+    RNFS.unlink(wavPath).catch(() => {});
+  }
 }

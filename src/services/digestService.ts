@@ -1,74 +1,66 @@
 import dayjs from 'dayjs';
 import { Note } from '../types';
+import { nightKey, nightOf } from '../utils/night';
 import { Tag, parseTags } from './taggingService';
 
-export interface DayCount {
-  /** Single-letter weekday label, e.g. 'M' */
+export interface NightCount {
+  /** Short weekday label, e.g. 'Mon' */
   label: string;
   /** YYYY-MM-DD */
   date: string;
   count: number;
-  isToday: boolean;
+  isTonight: boolean;
 }
 
 export interface Digest {
-  /** Notes captured since the start of this week. */
-  weekCount: number;
-  /** Seconds of audio captured this week. */
-  weekSeconds: number;
-  /** Consecutive days with at least one note, ending today or yesterday. */
+  /** Thoughts captured in the last seven nights. */
+  count: number;
+  /** Seconds of audio captured in the last seven nights. */
+  seconds: number;
+  /** Consecutive nights with a thought, ending tonight or last night. */
   streak: number;
-  /** Per-day counts for the current week, oldest first. */
-  days: DayCount[];
-  /** Tag totals for this week's notes. */
+  /** The last seven nights, oldest first, so tonight is always last. */
+  nights: NightCount[];
   tagCounts: Record<Tag, number>;
 }
 
-function dateKey(d: dayjs.Dayjs): string {
-  return d.format('YYYY-MM-DD');
-}
-
 export function computeDigest(notes: Note[], now = dayjs()): Digest {
-  const weekStart = now.startOf('week');
-  const todayKey = dateKey(now);
-
-  const countsByDay = new Map<string, number>();
-  for (const note of notes) {
-    const key = dateKey(dayjs(note.createdAt));
-    countsByDay.set(key, (countsByDay.get(key) ?? 0) + 1);
-  }
-
-  let weekCount = 0;
-  let weekSeconds = 0;
+  const tonight = nightOf(now);
+  const first = tonight.subtract(6, 'day');
+  const countsByNight = new Map<string, number>();
   const tagCounts: Record<Tag, number> = { idea: 0, todo: 0, worry: 0 };
+  let count = 0;
+  let seconds = 0;
+
   for (const note of notes) {
-    const created = dayjs(note.createdAt);
-    if (created.isBefore(weekStart)) continue;
-    weekCount += 1;
-    weekSeconds += note.duration;
+    const key = nightKey(note.createdAt);
+    countsByNight.set(key, (countsByNight.get(key) ?? 0) + 1);
+    if (nightOf(note.createdAt).isBefore(first)) continue;
+    count += 1;
+    seconds += note.duration;
     for (const tag of parseTags(note.tags)) tagCounts[tag] += 1;
   }
 
-  const days: DayCount[] = [];
-  for (let i = 0; i < 7; i++) {
-    const d = weekStart.add(i, 'day');
-    const key = dateKey(d);
-    days.push({
-      label: d.format('dd').charAt(0),
-      date: key,
-      count: countsByDay.get(key) ?? 0,
-      isToday: key === todayKey,
-    });
-  }
+  const nights = Array.from({ length: 7 }, (_, i) => {
+    const d = first.add(i, 'day');
+    const date = d.format('YYYY-MM-DD');
+    return {
+      label: d.format('ddd'),
+      date,
+      count: countsByNight.get(date) ?? 0,
+      isTonight: i === 6,
+    };
+  });
 
-  // Streak: walk backwards day by day. A missing entry for today doesn't
-  // break it (the day isn't over yet) — but a missing yesterday does.
+  // An empty tonight doesn't break the streak (it isn't over yet), but an
+  // empty last night does.
+  const has = (d: dayjs.Dayjs) => countsByNight.has(d.format('YYYY-MM-DD'));
   let streak = 0;
-  let cursor = countsByDay.has(todayKey) ? now : now.subtract(1, 'day');
-  while (countsByDay.has(dateKey(cursor))) {
+  let cursor = has(tonight) ? tonight : tonight.subtract(1, 'day');
+  while (has(cursor)) {
     streak += 1;
     cursor = cursor.subtract(1, 'day');
   }
 
-  return { weekCount, weekSeconds, streak, days, tagCounts };
+  return { count, seconds, streak, nights, tagCounts };
 }

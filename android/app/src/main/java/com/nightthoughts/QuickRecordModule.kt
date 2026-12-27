@@ -55,10 +55,10 @@ class QuickRecordModule(reactContext: ReactApplicationContext) :
   }
 }
 
-class QuickRecordPackage : ReactPackage {
+class NightThoughtsPackage : ReactPackage {
   override fun createNativeModules(
       reactContext: ReactApplicationContext,
-  ): List<NativeModule> = listOf(QuickRecordModule(reactContext))
+  ): List<NativeModule> = listOf(QuickRecordModule(reactContext), NightThoughtsModule(reactContext))
 
   override fun createViewManagers(
       reactContext: ReactApplicationContext,

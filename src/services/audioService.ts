@@ -1,50 +1,83 @@
-import AudioRecorderPlayer from 'react-native-audio-recorder-player';
+import AudioRecorderPlayer, {
+  AudioEncoderAndroidType,
+  AudioSourceAndroidType,
+  OutputFormatAndroidType,
+} from 'react-native-audio-recorder-player';
 import RNFS from 'react-native-fs';
+import { levelFromDb } from '../utils/waveform';
 
 const recorder = new AudioRecorderPlayer();
+const TICK_SECONDS = 0.1;
+
+// Whisper works at 16 kHz mono. Android's defaults are lower than that.
+const SPEECH_SETTINGS = {
+  AudioSourceAndroid: AudioSourceAndroidType.MIC,
+  OutputFormatAndroid: OutputFormatAndroidType.MPEG_4,
+  AudioEncoderAndroid: AudioEncoderAndroidType.AAC,
+  AudioSamplingRateAndroid: 16000,
+  AudioChannelsAndroid: 1,
+  AudioEncodingBitRateAndroid: 64000,
+};
 
 export const audioService = {
-  async start(): Promise<string> {
+  /** onTick reports elapsed seconds and the current loudness from 0 to 1. */
+  async start(onTick: (seconds: number, level: number) => void): Promise<string> {
     const path = `${RNFS.DocumentDirectoryPath}/thought_${Date.now()}.m4a`;
-    await recorder.startRecorder(path);
+    await recorder.setSubscriptionDuration(TICK_SECONDS);
+    recorder.addRecordBackListener(e =>
+      onTick(e.currentPosition / 1000, levelFromDb(e.currentMetering)),
+    );
+    try {
+      await recorder.startRecorder(path, SPEECH_SETTINGS, true);
+    } catch (e) {
+      recorder.removeRecordBackListener();
+      throw e;
+    }
     return path;
   },
 
   async stop(): Promise<void> {
-    await recorder.stopRecorder();
     recorder.removeRecordBackListener();
+    await recorder.stopRecorder();
   },
 
-  /**
-   * Plays a file. onProgress fires every tick with the current position and
-   * the file's total duration, both in seconds; onEnd fires once when
-   * playback reaches the end of the file.
-   */
+  async discard(path: string): Promise<void> {
+    await RNFS.unlink(path).catch(() => {});
+  },
+
+  /** onProgress reports position and length in seconds; onEnd fires once. */
   async play(
     path: string,
     onProgress: (seconds: number, durationSeconds: number) => void,
     onEnd: () => void,
   ): Promise<void> {
-    await recorder.startPlayer(path);
+    await recorder.setSubscriptionDuration(TICK_SECONDS);
     recorder.addPlayBackListener(e => {
-      onProgress(
-        Math.floor(e.currentPosition / 1000),
-        Math.floor(e.duration / 1000),
-      );
-      if (e.duration > 0 && e.currentPosition >= e.duration) {
-        recorder.stopPlayer().catch(() => {});
+      if (e.isFinished) {
         recorder.removePlayBackListener();
+        recorder.stopPlayer().catch(() => {});
         onEnd();
+        return;
       }
+      onProgress(e.currentPosition / 1000, e.duration / 1000);
     });
+    await recorder.startPlayer(path);
+  },
+
+  async pause(): Promise<void> {
+    await recorder.pausePlayer();
+  },
+
+  async resume(): Promise<void> {
+    await recorder.resumePlayer();
+  },
+
+  async seek(seconds: number): Promise<void> {
+    await recorder.seekToPlayer(seconds * 1000);
   },
 
   async stopPlay(): Promise<void> {
-    try {
-      await recorder.stopPlayer();
-    } catch {
-      // already stopped — safe to ignore
-    }
     recorder.removePlayBackListener();
+    await recorder.stopPlayer().catch(() => {});
   },
 };

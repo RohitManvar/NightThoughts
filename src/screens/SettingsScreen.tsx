@@ -1,348 +1,293 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
-  View,
-  Text,
-  StyleSheet,
-  TouchableOpacity,
-  Switch,
-  ScrollView,
   Alert,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Switch,
+  Text,
+  View,
 } from 'react-native';
+import { useNavigation } from '@react-navigation/native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import dayjs from 'dayjs';
-import { useTheme, ThemeMode } from '../ThemeContext';
-import { ThemeColors, radius, spacing } from '../theme';
+import { Button, Chip, IconButton } from '../components/Button';
+import { type } from '../components/text';
+import { getNotes, getSetting, setSetting } from '../database/db';
+import { notesToMarkdown } from '../services/exportService';
+import { LANGUAGES, LANGUAGE_KEY } from '../services/languages';
+import { saveTextFile } from '../services/nativeBridge';
 import {
-  isReminderEnabled,
-  enableReminder,
   disableReminder,
+  enableReminder,
   getReminderTime,
+  isReminderEnabled,
   setReminderTime,
 } from '../services/reminderService';
+import { ThemeMode, useTheme } from '../ThemeContext';
+import { radius, spacing } from '../theme';
+import { shiftTime } from '../utils/shiftTime';
 
-const pad = (n: number) => String(n).padStart(2, '0');
+const THEMES: { mode: ThemeMode; label: string; icon: string }[] = [
+  { mode: 'dark', label: 'Night', icon: 'weather-night' },
+  { mode: 'light', label: 'Day', icon: 'white-balance-sunny' },
+  { mode: 'system', label: 'Match phone', icon: 'theme-light-dark' },
+];
 
-// Evening hours first — it's a bedtime app.
-const HOURS = Array.from({ length: 24 }, (_, i) => (i + 18) % 24);
-const MINUTES = [0, 15, 30, 45];
+const TIME_STEP_MINUTES = 15;
 
-function displayTime(hhmm: string): string {
-  return dayjs(`2000-01-01T${hhmm}`).format('h:mm A');
-}
-
-function hourLabel(h: number): string {
-  return dayjs(`2000-01-01T${pad(h)}:00`).format('h A');
+function Section({
+  title,
+  children,
+}: {
+  title: string;
+  children: React.ReactNode;
+}) {
+  const { colors } = useTheme();
+  return (
+    <View style={styles.section}>
+      <Text
+        accessibilityRole="header"
+        style={[type.heading, { color: colors.textDim }]}>
+        {title}
+      </Text>
+      <View style={[styles.panel, { backgroundColor: colors.surface }]}>
+        {children}
+      </View>
+    </View>
+  );
 }
 
 export default function SettingsScreen() {
+  const navigation = useNavigation();
+  const insets = useSafeAreaInsets();
   const { colors, mode, setMode } = useTheme();
-  const styles = useMemo(() => createStyles(colors), [colors]);
-
   const [reminderOn, setReminderOn] = useState(false);
   const [time, setTime] = useState('22:00');
+  const [language, setLanguage] = useState('auto');
+  const [choosingLanguage, setChoosingLanguage] = useState(false);
 
   useEffect(() => {
     isReminderEnabled().then(setReminderOn).catch(() => {});
     getReminderTime().then(setTime).catch(() => {});
+    getSetting(LANGUAGE_KEY)
+      .then(saved => saved && setLanguage(saved))
+      .catch(() => {});
   }, []);
 
-  async function toggleReminder(value: boolean) {
+  async function toggleReminder(on: boolean) {
+    setReminderOn(on);
     try {
-      if (value) {
-        const ok = await enableReminder();
-        if (!ok) {
-          Alert.alert(
-            'Notifications blocked',
-            'Please allow notifications for NightThoughts in your phone settings.',
-          );
-          setReminderOn(false);
-          return;
-        }
-        setReminderOn(true);
-      } else {
+      if (!on) {
         await disableReminder();
+      } else if (!(await enableReminder())) {
         setReminderOn(false);
+        Alert.alert(
+          'Notifications are turned off',
+          'Allow notifications for Night Thoughts in your phone’s settings.',
+        );
       }
     } catch {
-      Alert.alert('Oops', 'Could not update the reminder. Try again.');
+      setReminderOn(!on);
+      Alert.alert('The reminder didn’t change', 'Please try again.');
     }
   }
 
-  async function pickTime(t: string) {
-    setTime(t);
+  async function moveReminder(minutes: number) {
+    const previous = time;
+    const next = shiftTime(time, minutes);
+    setTime(next);
     try {
-      await setReminderTime(t);
+      await setReminderTime(next);
     } catch {
-      Alert.alert('Oops', 'Could not save the reminder time.');
+      setTime(previous);
+      Alert.alert('The reminder time didn’t change', 'Please try again.');
     }
   }
 
-  const [selectedHour, selectedMinute] = time.split(':').map(Number);
-
-  function ThemeOption({
-    value,
-    label,
-    hint,
-    icon,
-  }: {
-    value: ThemeMode;
-    label: string;
-    hint: string;
-    icon: string;
-  }) {
-    const selected = mode === value;
-    return (
-      <TouchableOpacity
-        style={[styles.optionRow, selected && styles.optionRowSelected]}
-        activeOpacity={0.7}
-        onPress={() => setMode(value)}>
-        <View style={styles.optionIcon}>
-          <Icon name={icon} size={18} color={colors.text} />
-        </View>
-        <View style={{ flex: 1 }}>
-          <Text style={styles.optionLabel}>{label}</Text>
-          <Text style={styles.optionHint}>{hint}</Text>
-        </View>
-        <Icon
-          name={selected ? 'radiobox-marked' : 'radiobox-blank'}
-          size={20}
-          color={selected ? colors.text : colors.textFaint}
-        />
-      </TouchableOpacity>
-    );
+  function chooseLanguage(code: string) {
+    setLanguage(code);
+    setChoosingLanguage(false);
+    setSetting(LANGUAGE_KEY, code).catch(() => {});
   }
+
+  async function exportThoughts() {
+    try {
+      const notes = await getNotes();
+      if (notes.length === 0) {
+        Alert.alert('Nothing to export yet', 'Record a thought first.');
+        return;
+      }
+      const name = `night-thoughts-${dayjs().format('YYYY-MM-DD')}.md`;
+      if (await saveTextFile(name, notesToMarkdown(notes))) {
+        Alert.alert('Exported', `Saved ${notes.length} thoughts to ${name}.`);
+      }
+    } catch {
+      Alert.alert('The export didn’t finish', 'Please try again.');
+    }
+  }
+
+  const text = { color: colors.text };
+  const dim = { color: colors.textDim };
 
   return (
     <ScrollView
-      style={styles.container}
-      contentContainerStyle={{ paddingBottom: spacing.xl }}
+      style={{ backgroundColor: colors.bg }}
+      contentContainerStyle={{
+        paddingHorizontal: spacing.lg,
+        paddingTop: insets.top + spacing.sm,
+        paddingBottom: insets.bottom + spacing.xl,
+      }}
       showsVerticalScrollIndicator={false}>
-      <Text style={styles.title}>
-        Make it <Text style={styles.titleSerif}>yours</Text>
-      </Text>
-
-      <Text style={styles.sectionTitle}>Appearance</Text>
-      <View style={styles.card}>
-        <ThemeOption
-          value="light"
-          label="Light"
-          hint="Paper white, for daytime"
-          icon="white-balance-sunny"
-        />
-        <View style={styles.divider} />
-        <ThemeOption
-          value="dark"
-          label="Dark"
-          hint="Midnight paper, easy on sleepy eyes"
-          icon="weather-night"
-        />
-        <View style={styles.divider} />
-        <ThemeOption
-          value="system"
-          label="System"
-          hint="Match your phone's day/night setting"
-          icon="theme-light-dark"
+      <View style={styles.back}>
+        <IconButton
+          icon="arrow-left"
+          label="Back"
+          onPress={() => navigation.goBack()}
         />
       </View>
+      <Text accessibilityRole="header" style={[type.title, text]}>
+        Settings
+      </Text>
 
-      <Text style={styles.sectionTitle}>Bedtime reminder</Text>
-      <View style={styles.card}>
-        <View style={styles.switchRow}>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.optionLabel}>Daily reminder</Text>
-            <Text style={styles.optionHint}>
-              A gentle nudge to capture your thoughts
+      <Section title="Bedtime reminder">
+        <View style={styles.row}>
+          <View style={styles.flex}>
+            <Text style={[styles.label, text]}>Remind me every night</Text>
+            <Text style={[type.small, dim]}>
+              One quiet notification before you sleep
             </Text>
           </View>
           <Switch
             value={reminderOn}
             onValueChange={toggleReminder}
-            trackColor={{ false: colors.border, true: colors.accent }}
-            thumbColor={colors.card}
+            accessibilityLabel="Remind me every night"
+            trackColor={{ false: colors.surfaceHigh, true: colors.moon }}
+            thumbColor={reminderOn ? colors.onMoon : colors.textDim}
           />
         </View>
-
         {reminderOn && (
-          <>
-            <View style={styles.divider} />
-            <Text style={styles.timeLabel}>
-              Remind me at {displayTime(time)}
+          <View style={styles.time}>
+            <IconButton
+              icon="minus"
+              label="15 minutes earlier"
+              onPress={() => moveReminder(-TIME_STEP_MINUTES)}
+            />
+            <Text
+              accessibilityLiveRegion="polite"
+              style={[styles.clock, text]}>
+              {dayjs(`2000-01-01T${time}`).format('h:mm A')}
             </Text>
-
-            <Text style={styles.pickerLabel}>Hour</Text>
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.hourScroll}>
-              {HOURS.map(h => {
-                const selected = h === selectedHour;
-                return (
-                  <TouchableOpacity
-                    key={h}
-                    style={[styles.chip, selected && styles.chipSelected]}
-                    activeOpacity={0.7}
-                    onPress={() => pickTime(`${pad(h)}:${pad(selectedMinute)}`)}>
-                    <Text
-                      style={[
-                        styles.chipText,
-                        selected && styles.chipTextSelected,
-                      ]}>
-                      {hourLabel(h)}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </ScrollView>
-
-            <Text style={styles.pickerLabel}>Minute</Text>
-            <View style={styles.chips}>
-              {MINUTES.map(m => {
-                const selected = m === selectedMinute;
-                return (
-                  <TouchableOpacity
-                    key={m}
-                    style={[styles.chip, selected && styles.chipSelected]}
-                    activeOpacity={0.7}
-                    onPress={() => pickTime(`${pad(selectedHour)}:${pad(m)}`)}>
-                    <Text
-                      style={[
-                        styles.chipText,
-                        selected && styles.chipTextSelected,
-                      ]}>
-                      :{pad(m)}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-          </>
+            <IconButton
+              icon="plus"
+              label="15 minutes later"
+              onPress={() => moveReminder(TIME_STEP_MINUTES)}
+            />
+          </View>
         )}
-      </View>
+      </Section>
 
-      <Text style={styles.sectionTitle}>About</Text>
-      <View style={styles.card}>
-        <View style={styles.aboutRow}>
-          <Icon name="shield-check-outline" size={18} color={colors.textDim} />
-          <Text style={styles.aboutText}>
-            100% private — recordings and transcripts never leave this phone
+      <Section title="Language you speak">
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ expanded: choosingLanguage }}
+          onPress={() => setChoosingLanguage(v => !v)}
+          style={styles.row}>
+          <Text style={[styles.label, styles.flex, text]}>
+            {LANGUAGES.find(l => l.code === language)?.label ?? language}
           </Text>
+          <Icon
+            name={choosingLanguage ? 'chevron-up' : 'chevron-down'}
+            size={22}
+            color={colors.textDim}
+          />
+        </Pressable>
+        {choosingLanguage ? (
+          LANGUAGES.map(l => (
+            <Pressable
+              key={l.code}
+              accessibilityRole="radio"
+              accessibilityState={{ checked: l.code === language }}
+              onPress={() => chooseLanguage(l.code)}
+              style={styles.option}>
+              <Text style={[type.body, styles.flex, text]}>{l.label}</Text>
+              {l.code === language && (
+                <Icon name="check" size={20} color={colors.text} />
+              )}
+            </Pressable>
+          ))
+        ) : (
+          <Text style={[type.small, dim]}>
+            Choosing one makes short recordings more accurate.
+          </Text>
+        )}
+      </Section>
+
+      <Section title="Appearance">
+        <View style={styles.chips}>
+          {THEMES.map(t => (
+            <Chip
+              key={t.mode}
+              label={t.label}
+              icon={t.icon}
+              selected={mode === t.mode}
+              onPress={() => setMode(t.mode)}
+            />
+          ))}
         </View>
-        <View style={styles.divider} />
-        <View style={styles.aboutRow}>
-          <Icon name="weather-night" size={18} color={colors.textDim} />
-          <Text style={styles.aboutText}>NightThoughts v1.0</Text>
+      </Section>
+
+      <Section title="Your data">
+        <Text style={[type.body, text]}>
+          Recordings and transcripts stay on this phone. Night Thoughts has no
+          account, no server and no internet permission.
+        </Text>
+        <Text style={[type.small, dim]}>
+          That also means there’s no backup. Uninstalling the app deletes
+          everything, so export a copy of anything you want to keep.
+        </Text>
+        <View style={styles.export}>
+          <Button
+            label="Export as text"
+            icon="tray-arrow-down"
+            onPress={exportThoughts}
+          />
         </View>
-      </View>
+      </Section>
+
+      <Text style={[type.small, styles.version, dim]}>Night Thoughts 2.0</Text>
     </ScrollView>
   );
 }
 
-const createStyles = (colors: ThemeColors) =>
-  StyleSheet.create({
-    container: {
-      flex: 1,
-      backgroundColor: colors.bg,
-      paddingHorizontal: spacing.lg,
-      paddingTop: 64,
-    },
-    title: {
-      fontSize: 28,
-      fontWeight: '700',
-      color: colors.text,
-      letterSpacing: -0.5,
-      marginBottom: spacing.lg,
-    },
-    titleSerif: {
-      fontFamily: 'serif',
-      fontStyle: 'italic',
-      fontWeight: '400',
-    },
-    sectionTitle: {
-      color: colors.textDim,
-      fontSize: 13,
-      fontWeight: '600',
-      letterSpacing: 1.2,
-      textTransform: 'uppercase',
-      marginBottom: spacing.sm,
-      marginTop: spacing.md,
-    },
-    card: {
-      backgroundColor: colors.card,
-      borderRadius: radius.md,
-      borderWidth: 1,
-      borderColor: colors.border,
-      padding: spacing.md,
-      marginBottom: spacing.sm,
-    },
-    divider: {
-      height: 1,
-      backgroundColor: colors.border,
-      marginVertical: spacing.md,
-    },
-    optionRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: spacing.md,
-    },
-    optionRowSelected: {},
-    optionIcon: {
-      width: 36,
-      height: 36,
-      borderRadius: radius.sm,
-      backgroundColor: colors.cardSoft,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    optionLabel: { color: colors.text, fontSize: 15, fontWeight: '600' },
-    optionHint: { color: colors.textDim, fontSize: 12, marginTop: 2 },
-    switchRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: spacing.md,
-    },
-    timeLabel: {
-      color: colors.textDim,
-      fontSize: 12,
-      fontWeight: '600',
-      marginBottom: spacing.sm,
-    },
-    chips: {
-      flexDirection: 'row',
-      flexWrap: 'wrap',
-      gap: spacing.xs,
-    },
-    pickerLabel: {
-      color: colors.textFaint,
-      fontSize: 11,
-      fontWeight: '600',
-      letterSpacing: 1,
-      textTransform: 'uppercase',
-      marginBottom: spacing.xs,
-      marginTop: spacing.sm,
-    },
-    hourScroll: {
-      flexDirection: 'row',
-      gap: spacing.xs,
-      paddingRight: spacing.md,
-    },
-    chip: {
-      borderWidth: 1,
-      borderColor: colors.border,
-      borderRadius: radius.full,
-      paddingHorizontal: 14,
-      paddingVertical: 7,
-      backgroundColor: colors.card,
-    },
-    chipSelected: {
-      backgroundColor: colors.accent,
-      borderColor: colors.accent,
-    },
-    chipText: { color: colors.textDim, fontSize: 13, fontWeight: '600' },
-    chipTextSelected: { color: colors.accentFg },
-    aboutRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: spacing.sm,
-    },
-    aboutText: { color: colors.textDim, fontSize: 13, flex: 1, lineHeight: 19 },
-  });
+const styles = StyleSheet.create({
+  flex: { flex: 1 },
+  back: { marginLeft: -12, marginBottom: spacing.sm },
+  section: { marginTop: spacing.lg, gap: spacing.sm },
+  panel: { borderRadius: radius.lg, padding: spacing.md, gap: spacing.sm },
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    minHeight: 44,
+  },
+  label: { fontSize: 16, fontWeight: '600' },
+  time: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.md,
+  },
+  clock: {
+    fontSize: 30,
+    fontWeight: '300',
+    minWidth: 140,
+    textAlign: 'center',
+    fontVariant: ['tabular-nums'],
+  },
+  option: { flexDirection: 'row', alignItems: 'center', minHeight: 48 },
+  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
+  export: { marginTop: spacing.xs },
+  version: { textAlign: 'center', marginTop: spacing.xl },
+});
