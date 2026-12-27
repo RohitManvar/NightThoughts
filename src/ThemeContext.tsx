@@ -6,7 +6,7 @@ import React, {
   useMemo,
 } from 'react';
 import { useColorScheme } from 'react-native';
-import { ThemeColors, lightColors, darkColors } from './theme';
+import { ThemeColors, dayColors, nightColors } from './theme';
 import { getSetting, setSetting } from './database/db';
 
 export type ThemeMode = 'light' | 'dark' | 'system';
@@ -21,14 +21,14 @@ interface ThemeValue {
 }
 
 const ThemeContext = createContext<ThemeValue>({
-  mode: 'system',
-  isDark: false,
-  colors: lightColors,
+  mode: 'dark',
+  isDark: true,
+  colors: nightColors,
   setMode: () => {},
 });
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
-  const [mode, setModeState] = useState<ThemeMode>('system');
+  const [mode, setModeState] = useState<ThemeMode>('dark');
   const systemScheme = useColorScheme();
 
   useEffect(() => {
@@ -48,7 +48,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     () => ({
       mode,
       isDark,
-      colors: isDark ? darkColors : lightColors,
+      colors: isDark ? nightColors : dayColors,
       setMode: (m: ThemeMode) => {
         setModeState(m);
         setSetting('themeMode', m).catch(() => {});

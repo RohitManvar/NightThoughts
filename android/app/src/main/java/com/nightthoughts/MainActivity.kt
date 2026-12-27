@@ -25,8 +25,12 @@ class MainActivity : ReactActivity() {
       DefaultReactActivityDelegate(this, mainComponentName, fabricEnabled)
 
   override fun onCreate(savedInstanceState: Bundle?) {
-    super.onCreate(savedInstanceState)
-    handleQuickRecordIntent(intent)
+    // Discard saved view state: react-native-screens cannot restore its fragments.
+    super.onCreate(null)
+    // A recreated activity, or one reopened from Recents, still carries the old
+    // tile intent. Only a fresh tap may start recording.
+    val fromHistory = (intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+    if (savedInstanceState == null && !fromHistory) handleQuickRecordIntent(intent)
   }
 
   override fun onNewIntent(intent: Intent?) {
@@ -36,31 +40,29 @@ class MainActivity : ReactActivity() {
   }
 
   /**
-   * When launched from the Quick Settings tile, show over the lock screen and
-   * wake the display so the user can record without unlocking. Any other
-   * launch must explicitly turn this back off — MainActivity is singleTask,
-   * so the same instance (and its show-when-locked flag) survives across
-   * launches, and a normal launch must never inherit it.
+   * MainActivity is singleTask, so its show-when-locked flag survives across
+   * launches. Every launch sets it explicitly so a normal one never inherits it.
    */
   private fun handleQuickRecordIntent(intent: Intent?) {
     val isQuickRecord = intent?.action == QuickRecordModule.ACTION_QUICK_RECORD
+    setLockScreenAccess(isQuickRecord)
+    if (isQuickRecord) QuickRecordModule.handleIntent(intent)
+  }
+
+  /**
+   * Lets the capture screen appear over the lock screen. JS turns this off as
+   * soon as that screen closes, so saved notes are never readable while locked.
+   */
+  fun setLockScreenAccess(enabled: Boolean) {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-      setShowWhenLocked(isQuickRecord)
-      if (isQuickRecord) setTurnScreenOn(true)
+      setShowWhenLocked(enabled)
+      setTurnScreenOn(enabled)
     } else {
       @Suppress("DEPRECATION")
-      if (isQuickRecord) {
-        window.addFlags(
-            WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
-                WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON,
-        )
-      } else {
-        window.clearFlags(
-            WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
-                WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON,
-        )
-      }
+      val flags =
+          WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+              WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+      if (enabled) window.addFlags(flags) else window.clearFlags(flags)
     }
-    if (isQuickRecord) QuickRecordModule.handleIntent(intent)
   }
 }

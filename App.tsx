@@ -1,15 +1,17 @@
 import React, { useEffect } from 'react';
 import { StatusBar, View } from 'react-native';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 import AppNavigator from './src/navigation/AppNavigator';
-import { initDatabase } from './src/database/db';
+import { resumePending } from './src/services/transcriptionQueue';
 import { ThemeProvider, useTheme } from './src/ThemeContext';
 
 function Root() {
   const { colors, isDark } = useTheme();
 
   useEffect(() => {
-    initDatabase().catch(e =>
-      console.warn('[NightThoughts] DB init failed:', e),
+    // Finish anything that was interrupted when the app last closed.
+    resumePending().catch(e =>
+      console.warn('[NightThoughts] Could not resume transcription:', e),
     );
   }, []);
 
@@ -26,8 +28,10 @@ function Root() {
 
 export default function App() {
   return (
-    <ThemeProvider>
-      <Root />
-    </ThemeProvider>
+    <SafeAreaProvider>
+      <ThemeProvider>
+        <Root />
+      </ThemeProvider>
+    </SafeAreaProvider>
   );
 }

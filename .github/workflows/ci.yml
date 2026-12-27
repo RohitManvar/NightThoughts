@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20, cache: npm }
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build:web
+      - uses: actions/upload-pages-artifact@v3
+        if: github.ref == 'refs/heads/main'
+        with: { path: web/dist }
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20, cache: npm }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17, cache: gradle }
+      - run: npm ci
+      - run: ./gradlew assembleRelease testReleaseUnitTest -PreactNativeArchitectures=arm64-v8a
+        working-directory: android
+      # Signed with the public debug key: fine for trying out, not for a store.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: night-thoughts-apk
+          path: android/app/build/outputs/apk/release/app-release.apk
+
+  # Needs Settings > Pages > Source set to "GitHub Actions" once.
+  deploy-demo:
+    if: github.ref == 'refs/heads/main'
+    needs: check
+    runs-on: ubuntu-latest
+    permissions: { pages: write, id-token: write }
+    environment: { name: github-pages }
+    concurrency: { group: pages }
+    steps:
+      - uses: actions/deploy-pages@v4

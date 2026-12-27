@@ -1,5 +1,7 @@
 import notifee, {
   AndroidImportance,
+  Event,
+  EventType,
   RepeatFrequency,
   TimestampTrigger,
   TriggerType,
@@ -55,9 +57,9 @@ export async function enableReminder(): Promise<boolean> {
   await notifee.createTriggerNotification(
     {
       id: REMINDER_ID,
-      title: 'Night Thoughts 🌙',
-      body: 'Anything on your mind? Capture it before you sleep.',
-      android: { channelId, pressAction: { id: 'default' } },
+      title: 'Anything still on your mind?',
+      body: 'Say it out loud, then let it go until morning.',
+      android: { channelId, color: '#F2DDB2', pressAction: { id: 'default' } },
     },
     trigger,
   );
@@ -77,4 +79,21 @@ export async function setReminderTime(hhmm: string): Promise<void> {
   if (await isReminderEnabled()) {
     await enableReminder();
   }
+}
+
+/** True when this launch came from tapping the reminder. */
+export async function wasOpenedFromReminder(): Promise<boolean> {
+  const initial = await notifee.getInitialNotification();
+  return initial?.notification.id === REMINDER_ID;
+}
+
+/** Fires when the reminder is tapped while the app is already running. */
+export function onReminderPress(handler: () => void): () => void {
+  const onEvent = ({ type, detail }: Event) => {
+    if (type === EventType.PRESS && detail.notification?.id === REMINDER_ID) {
+      handler();
+    }
+  };
+  notifee.onBackgroundEvent(async e => onEvent(e));
+  return notifee.onForegroundEvent(onEvent);
 }

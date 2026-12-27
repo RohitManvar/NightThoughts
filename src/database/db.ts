@@ -1,9 +1,28 @@
 import { open } from '@op-engineering/op-sqlite';
 import RNFS from 'react-native-fs';
-import { Note } from '../types';
-import { detectTags, tagsToString } from '../services/taggingService';
+import { Note, TranscriptStatus } from '../types';
+import { Tag, detectTags, tagsToString } from '../services/taggingService';
+import { notifyNotesChanged } from '../services/noteEvents';
 
 const db = open({ name: 'nightthoughts.db' });
+
+/** Columns added after v1, in the order they were introduced. */
+const ADDED_COLUMNS: [string, string][] = [
+  ['tags', "TEXT NOT NULL DEFAULT ''"],
+  ['status', "TEXT NOT NULL DEFAULT 'done'"],
+  ['waveform', "TEXT NOT NULL DEFAULT ''"],
+  ['completed', 'INTEGER NOT NULL DEFAULT 0'],
+];
+
+async function addMissingColumns(): Promise<void> {
+  const info = await db.execute('PRAGMA table_info(notes)');
+  const existing = new Set((info.rows?._array ?? []).map(c => c.name));
+  for (const [name, definition] of ADDED_COLUMNS) {
+    if (!existing.has(name)) {
+      await db.execute(`ALTER TABLE notes ADD COLUMN ${name} ${definition}`);
+    }
+  }
+}
 
 let initPromise: Promise<void> | null = null;
 
@@ -21,13 +40,7 @@ export function initDatabase(): Promise<void> {
           createdAt TEXT    NOT NULL
         );`,
       );
-      try {
-        await db.execute(
-          `ALTER TABLE notes ADD COLUMN tags TEXT NOT NULL DEFAULT ''`,
-        );
-      } catch {
-        // column already exists
-      }
+      await addMissingColumns();
       await db.execute(
         `CREATE INDEX IF NOT EXISTS idx_notes_created
            ON notes(createdAt DESC)`,
@@ -38,29 +51,95 @@ export function initDatabase(): Promise<void> {
           value TEXT NOT NULL
         );`,
       );
-    })();
+    })().catch(e => {
+      // Don't cache a failed open; let the next call retry.
+      initPromise = null;
+      throw e;
+    });
   }
   return initPromise;
 }
 
-// tags are derived from the transcript here, callers never pass them
-export async function saveNote(
-  note: Omit<Note, 'id' | 'createdAt' | 'tags'>,
+/** Stores a recording straight away; the transcript follows via saveTranscript. */
+export async function createPendingNote(note: {
+  audioPath: string;
+  duration: number;
+  waveform: string;
+}): Promise<number> {
+  await initDatabase();
+  const result = await db.execute(
+    `INSERT INTO notes
+       (title, transcript, audioPath, language, duration, tags, createdAt, status, waveform)
+     VALUES ('Voice note', '', ?, 'unknown', ?, '', ?, 'pending', ?)`,
+    [
+      note.audioPath,
+      Math.round(note.duration),
+      new Date().toISOString(),
+      note.waveform,
+    ],
+  );
+  notifyNotesChanged();
+  return result.insertId!;
+}
+
+export async function saveTranscript(
+  id: number,
+  transcript: string,
+  language: string,
 ): Promise<void> {
   await initDatabase();
   await db.execute(
-    `INSERT INTO notes (title, transcript, audioPath, language, duration, tags, createdAt)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    `UPDATE notes SET transcript = ?, title = ?, tags = ?, language = ?, status = 'done'
+     WHERE id = ?`,
     [
-      note.title,
-      note.transcript,
-      note.audioPath,
-      note.language,
-      note.duration,
-      tagsToString(detectTags(note.transcript)),
-      new Date().toISOString(),
+      transcript,
+      titleFrom(transcript),
+      tagsToString(detectTags(transcript)),
+      language,
+      id,
     ],
   );
+  notifyNotesChanged();
+}
+
+export async function setNoteStatus(
+  id: number,
+  status: TranscriptStatus,
+): Promise<void> {
+  await initDatabase();
+  await db.execute('UPDATE notes SET status = ? WHERE id = ?', [status, id]);
+  notifyNotesChanged();
+}
+
+export async function setNoteTags(id: number, tags: Tag[]): Promise<void> {
+  await initDatabase();
+  await db.execute('UPDATE notes SET tags = ? WHERE id = ?', [
+    tagsToString(tags),
+    id,
+  ]);
+  notifyNotesChanged();
+}
+
+export async function setNoteCompleted(
+  id: number,
+  completed: boolean,
+): Promise<void> {
+  await initDatabase();
+  await db.execute('UPDATE notes SET completed = ? WHERE id = ?', [
+    completed ? 1 : 0,
+    id,
+  ]);
+  notifyNotesChanged();
+}
+
+export async function getNote(id: number): Promise<Note | null> {
+  await initDatabase();
+  const result = await db.execute('SELECT * FROM notes WHERE id = ?', [id]);
+  return (result.rows?._array?.[0] as Note | undefined) ?? null;
+}
+
+function titleFrom(transcript: string): string {
+  return transcript.slice(0, 50) || 'Voice note';
 }
 
 export interface NoteQuery {
@@ -68,6 +147,7 @@ export interface NoteQuery {
   search?: string;
   /** Restrict to notes carrying this tag. */
   tag?: string;
+  status?: TranscriptStatus;
   /** Cap the number of rows returned (e.g. recent-notes list). */
   limit?: number;
 }
@@ -90,6 +170,11 @@ export async function getNotes(query: NoteQuery = {}): Promise<Note[]> {
     params.push(`%,${query.tag},%`);
   }
 
+  if (query.status) {
+    where.push('status = ?');
+    params.push(query.status);
+  }
+
   let sql = 'SELECT * FROM notes';
   if (where.length) sql += ` WHERE ${where.join(' AND ')}`;
   sql += ' ORDER BY createdAt DESC';
@@ -102,20 +187,24 @@ export async function getNotes(query: NoteQuery = {}): Promise<Note[]> {
   return (result.rows?._array ?? []) as Note[];
 }
 
+/** Saves the user's correction. Tags they picked by hand are left alone. */
 export async function updateNoteTranscript(
-  id: number,
+  note: Note,
   transcript: string,
 ): Promise<void> {
   await initDatabase();
+  const tagsAreAutomatic =
+    note.tags === tagsToString(detectTags(note.transcript));
   await db.execute(
-    'UPDATE notes SET transcript = ?, title = ?, tags = ? WHERE id = ?',
+    'UPDATE notes SET transcript = ?, title = ?, tags = ?, status = \'done\' WHERE id = ?',
     [
       transcript,
-      transcript.slice(0, 50) || 'Untitled thought',
-      tagsToString(detectTags(transcript)),
-      id,
+      titleFrom(transcript),
+      tagsAreAutomatic ? tagsToString(detectTags(transcript)) : note.tags,
+      note.id,
     ],
   );
+  notifyNotesChanged();
 }
 
 export async function deleteNote(id: number): Promise<void> {
@@ -136,6 +225,7 @@ export async function deleteNote(id: number): Promise<void> {
     }
   }
   await db.execute('DELETE FROM notes WHERE id = ?', [id]);
+  notifyNotesChanged();
 }
 
 export async function getSetting(key: string): Promise<string | null> {
